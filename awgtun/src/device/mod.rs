@@ -286,7 +286,24 @@ impl Drop for DeviceHandle {
 }
 
 impl Device {
+    /// A peer index whose session indices (`index << 8 | 0..=255`) never read
+    /// as H1-H3. Without random trailers a transport packet of a handshake
+    /// message's exact size is classified by the type window at S1/S2/S3; at
+    /// S2 = S4 + 4 that window is the receiver index, the same in every packet
+    /// of every session of this peer. Bounded so that ranges covering almost
+    /// all of `u32` cannot exhaust the LFSR; the sender-side padding in
+    /// `Tunn::transport_padding` covers that case.
     fn next_index(&mut self) -> u32 {
+        for _ in 0..64 {
+            let index = self.next_index.next();
+            let sessions = crate::amnezia::HeaderRange {
+                start: index << 8,
+                end: index << 8 | 0xff,
+            };
+            if !self.amnezia.headers.reads_as_handshake(sessions) {
+                return index;
+            }
+        }
         self.next_index.next()
     }
 
