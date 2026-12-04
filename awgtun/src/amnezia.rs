@@ -513,6 +513,13 @@ pub struct HeaderConfig {
 }
 
 impl HeaderConfig {
+    /// Whether any value of `values` falls in H1, H2 or H3.
+    pub(crate) fn reads_as_handshake(&self, values: HeaderRange) -> bool {
+        [self.init, self.response, self.cookie]
+            .iter()
+            .any(|r| r.overlaps(values))
+    }
+
     pub const fn wireguard_compatible() -> Self {
         HeaderConfig {
             init: HeaderRange::single(1),

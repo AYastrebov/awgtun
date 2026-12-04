@@ -701,10 +701,36 @@ impl Tunn {
     fn transport_padding(&self, packet_size: usize, dst_len: usize) -> usize {
         let s4 = self.padding_config.s4 as usize;
         let datagram = s4 + DATA_OVERHEAD_SZ + packet_size;
-        if self.content_padding.is_some() {
-            return self.content_padding_addition(datagram, dst_len);
+        let padding = if self.content_padding.is_some() {
+            self.content_padding_addition(datagram, dst_len)
+        } else {
+            self.trailer_for(datagram, dst_len)
+        };
+        padding + self.handshake_sized_padding(datagram + padding, dst_len)
+    }
+
+    /// Extra content padding that keeps a transport datagram off the exact
+    /// sizes of the handshake messages. Without random trailers a receiver
+    /// (this crate's classifier, amneziawg-go and the kernel module alike)
+    /// tests those sizes before transport and reads the type at S1, S2 or S3,
+    /// where a transport packet carries its receiver index, counter or
+    /// ciphertext: a match drops it. Header protection does not help when the
+    /// window is ciphertext, and without it the prefix redraw cannot either.
+    fn handshake_sized_padding(&self, datagram: usize, dst_len: usize) -> usize {
+        if self.random_trailers {
+            return 0;
         }
-        self.trailer_for(datagram, dst_len)
+        let p = &self.padding_config;
+        let sizes = [
+            p.s1 as usize + HANDSHAKE_INIT_SZ,
+            p.s2 as usize + HANDSHAKE_RESP_SZ,
+            p.s3 as usize + COOKIE_REPLY_SZ,
+        ];
+        let mut extra = 0;
+        while sizes.contains(&(datagram + extra)) && datagram + extra + 16 <= dst_len {
+            extra += 16;
+        }
+        extra
     }
 
     /// AWG 3.0 content padding addition: a random pick from the configured
@@ -3659,3 +3685,6 @@ mod awg31_transport_classification {
         assert_eq!(misclassified(false, N), 0);
     }
 }
+
+#[cfg(test)]
+mod exact_size_tests;
